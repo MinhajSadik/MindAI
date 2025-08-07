@@ -1,0 +1,6 @@
+# mindal-3 Data Configuration
+auto_data_loading: true
+intelligent_batching: true
+data_validation: true
+
+# Data parameters will be auto-configured

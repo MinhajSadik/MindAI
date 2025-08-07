@@ -1,0 +1,8 @@
+# mindal-1 Training Configuration
+auto_hyperparameter_tuning: true
+auto_data_preprocessing: true
+distributed_training: true
+mixed_precision: true
+gradient_checkpointing: true
+
+# Training parameters will be auto-optimized

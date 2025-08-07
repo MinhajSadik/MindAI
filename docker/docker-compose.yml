@@ -1,0 +1,53 @@
+version: '3.8'
+
+services:
+  mindal-training:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: mindal-training
+    volumes:
+      - ../:/workspace
+      - mindal-data:/workspace/data
+      - mindal-models:/workspace/models
+      - mindal-logs:/workspace/logs
+    environment:
+      - CUDA_VISIBLE_DEVICES=0
+      - WANDB_MODE=offline
+    ports:
+      - "8888:8888"  # Jupyter
+      - "6006:6006"  # TensorBoard
+      - "8000:8000"  # API
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    command: tail -f /dev/null
+
+  mindal-serving:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: mindal-serving
+    volumes:
+      - ../models:/workspace/models
+    ports:
+      - "8080:8080"
+    environment:
+      - CUDA_VISIBLE_DEVICES=0
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    command: python scripts/serve.py
+
+volumes:
+  mindal-data:
+  mindal-models:
+  mindal-logs:

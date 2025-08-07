@@ -1,0 +1,7 @@
+# mindal-3 Model Configuration
+model_name: "mindal-3"
+architecture: "transformer"
+auto_optimization: true
+monitoring_enabled: true
+
+# Model parameters will be auto-configured based on model type

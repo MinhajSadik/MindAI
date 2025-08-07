@@ -1,0 +1,291 @@
+# Docker Compose configuration for MindAL Platform
+# Supports development, training, and production deployments
+
+version: '3.8'
+
+services:
+  # MindAL Training Service
+  mindal-training:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: training
+    container_name: mindal-training
+    environment:
+      - MINDAL_ENV=training
+      - CUDA_VISIBLE_DEVICES=0
+      - WANDB_API_KEY=${WANDB_API_KEY:-}
+      - HUGGINGFACE_HUB_TOKEN=${HUGGINGFACE_HUB_TOKEN:-}
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./outputs:/app/outputs
+      - ./logs:/app/logs
+      - ./configs:/app/configs
+      - ./experiments:/app/experiments
+    ports:
+      - "6006:6006"  # TensorBoard
+      - "8265:8265"  # Ray Dashboard
+      - "29500:29500"  # Distributed training
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - mindal-network
+    profiles:
+      - training
+
+  # MindAL Serving Service
+  mindal-serving:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: serving
+    container_name: mindal-serving
+    environment:
+      - MINDAL_ENV=production
+      - WORKERS=4
+      - MODEL_NAME=${MODEL_NAME:-mindal-1}
+      - MODEL_PATH=${MODEL_PATH:-/app/models/mindal-1}
+      - DEVICE=${DEVICE:-auto}
+    volumes:
+      - ./models:/app/models:ro
+      - ./configs:/app/configs:ro
+      - ./logs:/app/logs
+    ports:
+      - "8000:8000"  # API Server
+      - "9090:9090"  # Metrics
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python", "health_check.py"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - mindal-network
+    profiles:
+      - serving
+      - production
+
+  # Development Environment
+  mindal-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: development
+    container_name: mindal-dev
+    environment:
+      - MINDAL_ENV=development
+      - JUPYTER_ENABLE_LAB=yes
+    volumes:
+      - .:/app
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./outputs:/app/outputs
+      - ./logs:/app/logs
+    ports:
+      - "8888:8888"  # Jupyter Lab
+      - "6006:6006"  # TensorBoard
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - mindal-network
+    profiles:
+      - development
+
+  # Redis for caching and job queues
+  redis:
+    image: redis:7-alpine
+    container_name: mindal-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes
+    networks:
+      - mindal-network
+    profiles:
+      - serving
+      - production
+      - development
+
+  # PostgreSQL for metadata and experiment tracking
+  postgres:
+    image: postgres:15-alpine
+    container_name: mindal-postgres
+    environment:
+      - POSTGRES_DB=mindal
+      - POSTGRES_USER=mindal
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-mindal123}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - mindal-network
+    profiles:
+      - serving
+      - production
+      - development
+
+  # Prometheus for metrics collection
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: mindal-prometheus
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    networks:
+      - mindal-network
+    profiles:
+      - monitoring
+      - production
+
+  # Grafana for metrics visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: mindal-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin123}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./docker/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./docker/grafana/datasources:/etc/grafana/provisioning/datasources
+    networks:
+      - mindal-network
+    profiles:
+      - monitoring
+      - production
+
+  # Nginx reverse proxy and load balancer
+  nginx:
+    image: nginx:alpine
+    container_name: mindal-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/nginx.conf
+      - ./docker/ssl:/etc/nginx/ssl
+    depends_on:
+      - mindal-serving
+    networks:
+      - mindal-network
+    profiles:
+      - production
+
+  # MinIO for object storage (model artifacts, datasets)
+  minio:
+    image: minio/minio:latest
+    container_name: mindal-minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:-minioadmin}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-minioadmin123}
+    volumes:
+      - minio-data:/data
+    command: server /data --console-address ":9001"
+    networks:
+      - mindal-network
+    profiles:
+      - storage
+      - production
+
+  # Ray Head Node for distributed computing
+  ray-head:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: training
+    container_name: mindal-ray-head
+    environment:
+      - RAY_HEAD_NODE=true
+      - RAY_REDIS_ADDRESS=redis:6379
+    ports:
+      - "8265:8265"  # Ray Dashboard
+      - "10001:10001"  # Ray Client
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./outputs:/app/outputs
+    command: >
+      bash -c "ray start --head --dashboard-host=0.0.0.0 --redis-address=redis:6379 --block"
+    depends_on:
+      - redis
+    networks:
+      - mindal-network
+    profiles:
+      - distributed
+
+  # Ray Worker Nodes
+  ray-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: training
+    environment:
+      - RAY_HEAD_NODE=false
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./outputs:/app/outputs
+    command: >
+      bash -c "ray start --address=ray-head:10001 --block"
+    depends_on:
+      - ray-head
+    deploy:
+      replicas: 2
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - mindal-network
+    profiles:
+      - distributed
+
+networks:
+  mindal-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+volumes:
+  redis-data:
+  postgres-data:
+  prometheus-data:
+  grafana-data:
+  minio-data:
