@@ -1,14 +1,16 @@
-"""MindAI-3: Advanced transformer language model implementation.
+"""MindAI-3: Advanced transformer language model implementation with Adaptive AI.
 
-This module implements the most advanced MindAI-3 model with:
+This module implements the most advanced MindAL-3 model with:
 - Mixture of Experts (MoE) architecture
 - Advanced attention mechanisms
 - Constitutional AI support
 - Multi-modal capabilities
 - State-of-the-art optimization techniques
+- Adaptive AI and Adaptive Machine Learning capabilities
 """
 
 import math
+import logging
 from typing import Dict, Optional, Tuple, Union, List
 from dataclasses import dataclass
 
@@ -21,6 +23,9 @@ from mindal.core.base import BaseModel
 from mindal.core.config import ModelConfig
 from mindal.core.registry import register_model
 from mindal.models.mindai2 import RotaryPositionEmbedding, apply_rotary_pos_emb, RMSNorm
+from mindal.models.adaptive_ai import AdaptiveConfig, AdaptiveAI
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -82,6 +87,10 @@ class MindAI3Config(ModelConfig):
     multimodal_enabled: bool = False
     vision_config: Optional[Dict] = None
     audio_config: Optional[Dict] = None
+    
+    # Adaptive AI configuration
+    adaptive_ai_enabled: bool = True
+    adaptive_config: Optional[AdaptiveConfig] = None
 
 
 class MoEGate(nn.Module):
@@ -383,6 +392,15 @@ class MindAI3(BaseModel):
         if config.constitutional_ai_enabled:
             self.value_head = nn.Linear(config.hidden_size, config.value_head_dim, bias=False)
         
+        # Initialize Adaptive AI system
+        if config.adaptive_ai_enabled:
+            if config.adaptive_config is None:
+                config.adaptive_config = AdaptiveConfig()
+            self.adaptive_ai = AdaptiveAI(config.adaptive_config, self)
+            logger.info("Adaptive AI system initialized for MindAL-3")
+        else:
+            self.adaptive_ai = None
+        
         # Initialize weights
         self.apply(self._init_weights)
     
@@ -504,6 +522,29 @@ class MindAI3(BaseModel):
         if values is not None:
             outputs["values"] = values
         
+        # Apply adaptive AI if enabled
+        if self.adaptive_ai is not None and self.training:
+            # Get performance metrics for adaptation
+            performance_metrics = {
+                "loss": loss.item() if loss is not None else float('inf'),
+                "aux_loss": total_aux_loss.item() if total_aux_loss is not None else 0.0
+            }
+            
+            # Get available memory for context
+            if torch.cuda.is_available():
+                available_memory = torch.cuda.memory_reserved() / torch.cuda.max_memory_reserved()
+            else:
+                available_memory = 1.0
+            
+            context = {"available_memory": available_memory}
+            
+            # Perform adaptation
+            adaptation_result = self.adaptive_ai.adapt(performance_metrics, context)
+            
+            if adaptation_result["adapted"]:
+                logger.info(f"Adaptive AI performed adaptations: {adaptation_result['adaptations']}")
+                outputs["adaptation_result"] = adaptation_result
+        
         return outputs
     
     def _prepare_decoder_attention_mask(self, attention_mask, input_shape, inputs_embeds, past_key_values_length):
@@ -622,3 +663,39 @@ class MindAI3(BaseModel):
                 break
         
         return generated
+    
+    def get_adaptation_summary(self) -> Dict[str, Any]:
+        """Get summary of adaptive AI adaptations."""
+        if self.adaptive_ai is None:
+            return {"adaptive_ai_enabled": False}
+        
+        return {
+            "adaptive_ai_enabled": True,
+            **self.adaptive_ai.get_adaptation_summary()
+        }
+    
+    def save_adaptation_state(self, filepath: str):
+        """Save adaptive AI state to file."""
+        if self.adaptive_ai is not None:
+            self.adaptive_ai.save_adaptation_state(filepath)
+    
+    def load_adaptation_state(self, filepath: str):
+        """Load adaptive AI state from file."""
+        if self.adaptive_ai is not None:
+            self.adaptive_ai.load_adaptation_state(filepath)
+    
+    def enable_adaptive_inference(self, enable: bool = True):
+        """Enable or disable adaptive inference."""
+        if self.adaptive_ai is not None:
+            self.adaptive_ai.config.enable_dynamic_inference = enable
+            logger.info(f"Adaptive inference {'enabled' if enable else 'disabled'}")
+    
+    def get_adaptive_config(self) -> Optional[AdaptiveConfig]:
+        """Get the current adaptive AI configuration."""
+        return self.adaptive_ai.config if self.adaptive_ai is not None else None
+    
+    def update_adaptive_config(self, config: AdaptiveConfig):
+        """Update the adaptive AI configuration."""
+        if self.adaptive_ai is not None:
+            self.adaptive_ai.config = config
+            logger.info("Adaptive AI configuration updated")
